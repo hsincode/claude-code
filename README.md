@@ -1,6 +1,6 @@
 # claude-code
 
-Claude Code（v2.1.283）の表示まわりの設定と、自作のステータスライン、キー割り当て、共通の CLAUDE.md。
+Claude Code（v2.1.283）の表示まわりの設定と、自作のステータスライン、キー割り当て、共通の CLAUDE.md、自作スキル。
 
 ```
 Opus 5.5 · medium · ctx 125.8k                         reset 41m · 5h 17% · 7d 16%
@@ -94,3 +94,15 @@ agents view（`claude agents`）を開くキーはアクションとして公開
 | `env.CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS` | `"1"` | 実験中の agent teams を有効にする（複数のセッションをチームとして動かし、互いにメッセージを送り合える） |
 
 `fullscreen` は起動し直してから効く。ツール呼び出しの表示は既定のまま（1 行要約、`Ctrl+O` で展開）。（`viewMode` は設定しない。`"focus"` にすると最終回答以外がほぼ畳まれる）
+
+## skills
+
+自作スキル。`~/.claude/skills/` にディレクトリごとリンクして使う。
+
+```sh
+ln -s "$(ghq root)/github.com/hsincode/claude-code/skills/anime-recap" ~/.claude/skills/anime-recap
+```
+
+| スキル | 内容 |
+|---|---|
+| `anime-recap` | アニメの動画ファイルから縦長 3:4 の要約動画（edge-tts の早口ナレーション、読点ごとの字幕、BGM、要所だけ原作の声）を作る。要るのは `ffmpeg` と `uv`（Python の依存は作業場所の .venv に入る） |
