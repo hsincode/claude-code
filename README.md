@@ -101,8 +101,10 @@ agents view（`claude agents`）を開くキーはアクションとして公開
 
 ```sh
 ln -s "$(ghq root)/github.com/hsincode/claude-code/skills/anime-recap" ~/.claude/skills/anime-recap
+ln -s "$(ghq root)/github.com/hsincode/claude-code/skills/team" ~/.claude/skills/team
 ```
 
 | スキル | 内容 |
 |---|---|
 | `anime-recap` | アニメの動画ファイルから縦長 3:4 の要約動画（edge-tts の早口ナレーション、読点ごとの字幕、BGM、要所だけ原作の声）を作る。要るのは `ffmpeg` と `uv`（Python の依存は作業場所の .venv に入る） |
+| `team` | エージェントチームを組んで作業させる。`/team <作業内容>` と打ったときだけ動く。上の `env.CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS` が要る |
