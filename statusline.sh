@@ -1,22 +1,24 @@
 #!/usr/bin/env bash
 # Claude Code status line (settings.json statusLine.command).
-#   Opus 5.5 · medium · ctx 79.9k    reset 39m · 5h 15% · 7d 15% · fable 5%
+#   Opus 5.5 · medium · ctx 79.9k · 8%    reset 39m · 5h 15% · 7d 15% · fable 5%
 #   ~/ghq/github.com/hsincode · main                                 my-task
 # Catppuccin truecolour: the flavour (latte / mocha) and the accent follow the
 # current dwm theme (~/.local/state/dwm/theme, written by dwm on every switch;
 # the accent comes from ~/.config/dwm/themes/<theme>.env). Without dwm, set
 # CLAUDE_STATUSLINE_FLAVOUR (latte / mocha) and CLAUDE_STATUSLINE_ACCENT
-# (a Catppuccin colour name); the default is mocha / peach. Everything else
+# (a Catppuccin colour name); the default flavour follows the macOS appearance
+# (dark → mocha, light → latte) and the accent is peach. Everything else
 # comes from the JSON on stdin, except the Fable weekly limit, which is fetched
 # in the background and cached (see below). On the Ultra plan
 # (~/.claude.json .oauthAccount.planDisplayName) the 5-hour limit and its reset
 # countdown are left out, and the countdown to the weekly reset takes their
 # place (reset 3d04h · 7d 15%); other plans don't show the weekly countdown.
 
-IFS=$'\x1f' read -r model effort tokens h5 h5reset d7 d7reset dir sid sname < <(jq -r '[
+IFS=$'\x1f' read -r model effort tokens used h5 h5reset d7 d7reset dir sid sname < <(jq -r '[
 	.model.display_name // "?",
 	.effort.level // "",
 	(.context_window.total_input_tokens // ""),
+	(.context_window.used_percentage // ""),
 	(.rate_limits.five_hour.used_percentage // ""),
 	(.rate_limits.five_hour.resets_at // ""),
 	(.rate_limits.seven_day.used_percentage // ""),
@@ -32,6 +34,11 @@ ACCENT=peach
 envf=$HOME/.config/dwm/themes/$theme.env
 [ -r "$envf" ] && ACCENT=$(sed -n "s/^ACCENT='\(.*\)'/\1/p" "$envf")
 FLAVOUR=${CLAUDE_STATUSLINE_FLAVOUR:-${theme##*-}}
+# no dwm (macOS): follow the system appearance, as Ghostty's
+# "theme = dark:Catppuccin Mocha, light:Catppuccin Latte" does
+if [ -z "$FLAVOUR" ] && [ "$(uname)" = Darwin ]; then
+	[ "$(defaults read -g AppleInterfaceStyle 2>/dev/null)" = Dark ] && FLAVOUR=mocha || FLAVOUR=latte
+fi
 ACCENT=${CLAUDE_STATUSLINE_ACCENT:-$ACCENT}
 declare -A C
 if [ "$FLAVOUR" = latte ]; then
@@ -55,6 +62,13 @@ bg() { # bg <name>: truecolour background escape for a palette colour
 	local h=${C[$1]:-${C[base]}}
 	printf '\e[48;2;%d;%d;%dm' $((16#${h:0:2})) $((16#${h:2:2})) $((16#${h:4:2}))
 }
+tint() { # tint <name> <percent>: background of a palette colour laid over base
+	local h=${C[$1]} b=${C[base]} p=$2 o='' i
+	for i in 0 2 4; do
+		o+=";$(( (16#${h:i:2} * p + 16#${b:i:2} * (100 - p) + 50) / 100 ))"
+	done
+	printf '\e[48;2%sm' "$o"
+}
 R=$'\e[0m'
 TEXT=$(fg text) LBL=$(fg overlay1) SEP="$(fg surface2) · $R"
 
@@ -66,16 +80,22 @@ level() {
 }
 pct() { [ -n "$1" ] && printf '%s%.0f%%%s' "$(level "$1")" "$1" "$R"; }
 
-# effort in cool colours only, deepening as it rises, so it never reads as one
-# of the usage warnings (green / yellow / peach / red) and stays clear of the
-# branch (mauve) and the dwm accents (peach / lavender / mauve); Max is a badge
+# effort as a badge in cool colours only, deepening as it rises, so it never
+# reads as one of the usage warnings (green / yellow / peach / red) and stays
+# clear of the branch (mauve) and the dwm accents (peach / lavender / mauve).
+# Latte's cool colours are too pale as text (contrast 2.8-3.3 on base), so
+# Low-XHigh lay the colour under the text at 30 % (text contrast >= 4.5 in
+# both flavours). Low-XHigh are never bold, so only the colour tells them
+# apart; Max is the exception and keeps its solid bold badge
 case $effort in
-	low) EFF=$(fg overlay2) ;; medium) EFF=$(fg teal) ;; high) EFF=$(fg sapphire) ;;
-	xhigh) EFF=$(fg blue bold) ;; max) EFF=$(bg blue)$(fg base bold) ;; *) EFF=$(fg subtext1) ;;
+	low) EFF=$(tint overlay2 30)$(fg text) ;; medium) EFF=$(tint teal 30)$(fg text) ;;
+	high) EFF=$(tint sapphire 30)$(fg text) ;; xhigh) EFF=$(tint blue 30)$(fg text) ;;
+	max) EFF=$(bg blue)$(fg base bold) ;; *) EFF=$(fg subtext1) ;;
 esac
-# shown capitalised: Low, Medium, High, XHigh, Max (padded inside its badge)
+# shown capitalised and padded inside its badge: Low, Medium, High, XHigh, Max
 case $effort in
-	xhigh) effort=XHigh ;; max) effort=" Max " ;; *) effort=${effort^} ;;
+	xhigh) effort=" XHigh " ;; low | medium | high | max) effort=" ${effort^} " ;;
+	*) effort=${effort^} ;;
 esac
 
 # --- layout -----------------------------------------------------------------
@@ -98,6 +118,33 @@ add l "$(fg "$ACCENT" bold)$model$R" "$model"
 if [ -n "$tokens" ] && [ "$tokens" != 0 ]; then
 	k=$(awk -v t="$tokens" 'BEGIN { if (t >= 1000) printf "%.1fk", t / 1000; else printf "%d", t }')
 	add l "${LBL}ctx$R $TEXT$k$R" "ctx $k"
+	# How far to auto-compaction. Claude Code compacts at
+	#   window - min(maxOutputTokens, 20000) - 13000
+	# (v2.1.336: dpe / l0 / wKe), where window is the auto-compact window
+	# (autoCompactWindow, or the server's "auto" value). The stdin JSON does
+	# not carry that window, but used_percentage is rounded tokens/window, so
+	# each refresh narrows the window to an interval; the intervals are
+	# intersected per session and model in a cache, and the roundest number
+	# inside is taken (windows are 200k, 400k, 500k, 1M ...).
+	if [ -n "$used" ] && ((${used%.*} > 0)); then
+		wcache=${XDG_CACHE_HOME:-$HOME/.cache}/claude-statusline/ctxwin-${sid:-x}
+		mkdir -p "${wcache%/*}"
+		read -r cmodel clo chi 2>/dev/null <"$wcache"
+		[ "$cmodel" = "${model// /_}" ] || clo= chi=
+		read -r lo hi win < <(awk -v t="$tokens" -v p="$used" -v clo="$clo" -v chi="$chi" 'BEGIN {
+			lo = t * 100 / (p + 0.5); hi = (p > 0.5) ? t * 100 / (p - 0.5) : 1e12
+			if (clo != "" && clo + 0 > lo && clo + 0 <= hi) lo = clo + 0
+			if (chi != "" && chi + 0 < hi && chi + 0 >= lo) hi = chi + 0
+			split("1000000 200000 100000 50000 10000 1000 1", steps, " ")
+			for (i = 1; i <= 7; i++) { w = int(lo / steps[i] + 0.999999) * steps[i]; if (w <= hi) break }
+			printf "%d %d %d\n", lo, hi, w
+		}')
+		printf '%s %s %s\n' "${model// /_}" "$lo" "$hi" >"$wcache"
+		if ((win > 33000)); then
+			cp=$(awk -v t="$tokens" -v w="$win" 'BEGIN { printf "%.1f", t * 100 / (w - 33000) }')
+			add l "$(pct "$cp")" "$(printf '%.0f%%' "$cp")"
+		fi
+	fi
 else
 	add l "${LBL}ctx$R ${LBL}—$R" "ctx —"
 fi
@@ -133,10 +180,13 @@ fi
 # always shows the cached value, so it never waits on the network.
 fcache=${XDG_CACHE_HOME:-$HOME/.cache}/claude-statusline/fable-weekly
 mkdir -p "${fcache%/*}"
-if [ ! -e "$fcache" ] || (($(date +%s) - $(stat -c %Y "$fcache") >= 300)); then
+if [ ! -e "$fcache" ] || (($(date +%s) - $(stat -f %m "$fcache") >= 300)); then
 	touch "$fcache" # claim this round so parallel runs don't fetch too
 	(
-		tok=$(jq -r '.claudeAiOauth.accessToken // empty' "${CLAUDE_CONFIG_DIR:-$HOME/.claude}/.credentials.json" 2>/dev/null)
+		# macOS keeps the token in the keychain; elsewhere it is .credentials.json
+		cred=$(security find-generic-password -s 'Claude Code-credentials' -w 2>/dev/null ||
+			cat "${CLAUDE_CONFIG_DIR:-$HOME/.claude}/.credentials.json" 2>/dev/null)
+		tok=$(jq -r '.claudeAiOauth.accessToken // empty' <<<"$cred" 2>/dev/null)
 		[ -n "$tok" ] || exit
 		v=$(curl -sf -m 10 https://api.anthropic.com/api/oauth/usage \
 			-H "Authorization: Bearer $tok" -H 'anthropic-beta: oauth-2025-04-20' |
@@ -162,7 +212,16 @@ fi
 # line 2: directory and git branch; on the right, the session name (set with
 # /rename; Claude Code sends it only once one is set), else the short session id
 # widths are display columns (wc -L), since the name is often Japanese
-dw() { printf '%s' "$1" | wc -L; }
+# macOS wc -L counts bytes and ignores the last unterminated line.
+dw() {
+	/usr/bin/perl -CSDA -e '
+		for (split //, $ARGV[0]) {
+			next if /[\p{M}\p{Cf}\p{Cc}]/;
+			$width += /[\p{East_Asian_Width=Wide}\p{East_Asian_Width=Fullwidth}]/ ? 2 : 1;
+		}
+		print $width // 0;
+	' -- "$1"
+}
 d=${dir/#$HOME/\~}
 line2="$(fg subtext0)$d$R" l2w=$(dw "$d")
 if [ -n "$dir" ] && branch=$(git --no-optional-locks -C "$dir" symbolic-ref --short -q HEAD 2>/dev/null ||
