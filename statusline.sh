@@ -46,13 +46,13 @@ if [ "$FLAVOUR" = latte ]; then
 	   [maroon]=e64553 [peach]=fe640b [yellow]=df8e1d [green]=40a02b [teal]=179299
 	   [sky]=04a5e5 [sapphire]=209fb5 [blue]=1e66f5 [lavender]=7287fd [text]=4c4f69
 	   [subtext1]=5c5f77 [subtext0]=6c6f85 [overlay2]=7c7f93 [overlay1]=8c8fa1
-	   [overlay0]=9ca0b0 [surface2]=acb0be [base]=eff1f5)
+	   [overlay0]=9ca0b0 [surface2]=acb0be [surface0]=ccd0da [base]=eff1f5 [crust]=dce0e8)
 else
 	C=([rosewater]=f5e0dc [flamingo]=f2cdcd [pink]=f5c2e7 [mauve]=cba6f7 [red]=f38ba8
 	   [maroon]=eba0ac [peach]=fab387 [yellow]=f9e2af [green]=a6e3a1 [teal]=94e2d5
 	   [sky]=89dceb [sapphire]=74c7ec [blue]=89b4fa [lavender]=b4befe [text]=cdd6f4
 	   [subtext1]=bac2de [subtext0]=a6adc8 [overlay2]=9399b2 [overlay1]=7f849c
-	   [overlay0]=6c7086 [surface2]=585b70 [base]=1e1e2e)
+	   [overlay0]=6c7086 [surface2]=585b70 [surface0]=313244 [base]=1e1e2e [crust]=11111b)
 fi
 fg() { # fg <name> [bold]: truecolour escape for a palette colour
 	local h=${C[$1]:-${C[text]}}
@@ -86,12 +86,22 @@ pct() { [ -n "$1" ] && printf '%s%.0f%%%s' "$(level "$1")" "$1" "$R"; }
 # Latte's cool colours are too pale as text (contrast 2.8-3.3 on base), so
 # Low-XHigh lay the colour under the text at 30 % (text contrast >= 4.5 in
 # both flavours). Low-XHigh are never bold, so only the colour tells them
-# apart; Max is the exception and keeps its solid bold badge
-case $effort in
-	low) EFF=$(tint overlay2 30)$(fg text) ;; medium) EFF=$(tint teal 30)$(fg text) ;;
-	high) EFF=$(tint sapphire 30)$(fg text) ;; xhigh) EFF=$(tint blue 30)$(fg text) ;;
-	max) EFF=$(bg blue)$(fg base bold) ;; *) EFF=$(fg subtext1) ;;
-esac
+# apart; Max is the exception and keeps its solid bold badge. On Mocha the 30 %
+# tint turns muddy, so Low-XHigh share one surface0 badge with the text in the
+# colour itself, and Max takes crust text
+if [ "$FLAVOUR" = latte ]; then
+	case $effort in
+		low) EFF=$(tint overlay2 30)$(fg text) ;; medium) EFF=$(tint teal 30)$(fg text) ;;
+		high) EFF=$(tint sapphire 30)$(fg text) ;; xhigh) EFF=$(tint blue 30)$(fg text) ;;
+		max) EFF=$(bg blue)$(fg base bold) ;; *) EFF=$(fg subtext1) ;;
+	esac
+else
+	case $effort in
+		low) EFF=$(bg surface0)$(fg overlay2) ;; medium) EFF=$(bg surface0)$(fg teal) ;;
+		high) EFF=$(bg surface0)$(fg sapphire) ;; xhigh) EFF=$(bg surface0)$(fg blue) ;;
+		max) EFF=$(bg blue)$(fg crust bold) ;; *) EFF=$(fg subtext1) ;;
+	esac
+fi
 # shown capitalised and padded inside its badge: Low, Medium, High, XHigh, Max
 case $effort in
 	xhigh) effort=" XHigh " ;; low | medium | high | max) effort=" ${effort^} " ;;
@@ -180,7 +190,7 @@ fi
 # always shows the cached value, so it never waits on the network.
 fcache=${XDG_CACHE_HOME:-$HOME/.cache}/claude-statusline/fable-weekly
 mkdir -p "${fcache%/*}"
-if [ ! -e "$fcache" ] || (($(date +%s) - $(stat -f %m "$fcache") >= 300)); then
+if [ ! -e "$fcache" ] || (($(date +%s) - $(stat -c %Y "$fcache" 2>/dev/null || stat -f %m "$fcache") >= 300)); then
 	touch "$fcache" # claim this round so parallel runs don't fetch too
 	(
 		# macOS keeps the token in the keychain; elsewhere it is .credentials.json
